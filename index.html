@@ -158,12 +158,19 @@ try{const raw=localStorage.getItem("dtc-v1");if(raw){const o=JSON.parse(raw);set
 function day(k){ if(!days[k]) days[k]={checks:{},weights:{},push:[],protein:[],gBefore:"",gAfter:"",test:null}; return days[k]; }
 
 // ---------- plan for a date ----------
+// Strength every other day, rotating A -> B -> C. Anchored so Fri Nov 27, 2026 = Strength C.
+// Off days rotate: Zone 2 -> intervals -> long walk -> recovery.
+const ANCHOR = d(2026,11,27);
+const ROT = ["C","A","B"];
+const OFF = ["z2","intervals","long","recovery"];
+function mod(a,n){return ((a%n)+n)%n}
+function slot(dt){const n=diff(ANCHOR,dt); return n%2===0?{strength:true,s:ROT[mod(n/2,3)]}:{strength:false,o:OFF[mod((n-1)/2,4)]};}
 function planFor(k){
-  const dt=parse(k), wk=weekOf(dt), dow=dt.getDay();
+  const dt=parse(k), wk=weekOf(dt);
   const isTest=TEST_DAYS.includes(k);
   if(diff(dt,END)<0) return {kind:"done",title:"Plan complete",wk:7,items:[],stretchN:5,isTest:false,pushOK:false};
-  const deload = wk===4, taper = wk===7;
-  let p={wk,isTest,items:[],stretchN:5,pushOK:dow!==0||isTest,hardSet:dow===5&&wk<7};
+  const deload = wk===4, taper = wk===7, sl=slot(dt);
+  let p={wk,isTest,items:[],stretchN:5,pushOK:true,hardSet:false};
   const strength = (s,setsOverride)=>{
     p.kind="strength";p.title=SESS[s].title;p.stretchN=8;
     p.items.push({id:"warm",name:"Warm-up",detail:"2 min easy cardio, arm circles, pull-aparts, squats, hip hinges, 5 incline push-ups"});
@@ -173,29 +180,29 @@ function planFor(k){
     });
   };
   if(taper){
-    if(dow===1) strength("A",2);
+    // Jan 11-15: one light strength day (Jan 12), easy cardio, full rest Jan 14, test Jan 15
+    if(k==="2027-01-12") strength(sl.s||"A",2);
     else if(k==="2027-01-15"){p.kind="test";p.title="Final push-up test";p.items=[{id:"warm",name:"Warm-up",detail:"6 min easy, 5 incline push-ups"}];}
-    else if(dow===2||dow===6){p.kind="cardio";p.title="Easy cardio";p.items=[{id:"cardio",name:"Easy walk or ride, 30 min",detail:"Conversational pace"}];}
+    else if(k==="2027-01-11"||k==="2027-01-13"){p.kind="cardio";p.title="Easy cardio";p.items=[{id:"cardio",name:"Easy walk or ride, 30 min",detail:"Conversational pace"}];}
     else {p.kind="rest";p.title="Rest before the test";p.items=[{id:"walk",name:"Easy 20-min walk",detail:"Optional"}];}
-    p.pushOK = dow===1||dow===2||k==="2027-01-15";
-    if(k==="2027-01-13"||k==="2027-01-14"){p.pushOK=false}
+    p.pushOK = k==="2027-01-11"||k==="2027-01-12"||k==="2027-01-15";
     return p;
   }
   const z2 = wk<=2?35:wk<=4?40:45;
   const rounds = wk<=2?6:wk===3?7:wk===4?6:8;
-  switch(dow){
-    case 1: strength("A",deload?2:0); break;
-    case 3: strength("B",deload?2:0); break;
-    case 5: strength("C",deload?2:0); break;
-    case 2: p.kind="cardio";p.title="Cardio: Zone 2 steady";p.items=[{id:"cardio",name:"Zone 2: "+z2+" min",detail:"Brisk incline walk, bike or elliptical. Full sentences, about 110–130 bpm"}];break;
-    case 4: p.kind="cardio";p.title="Cardio: intervals + core";p.items=[
+  if(sl.strength){ strength(sl.s,deload?2:0); p.hardSet = sl.s==="C"; return p; }
+  switch(sl.o){
+    case "z2": p.kind="cardio";p.title="Cardio: Zone 2 steady";p.items=[{id:"cardio",name:"Zone 2: "+z2+" min",detail:"Brisk incline walk, bike or elliptical. Full sentences, about 110–130 bpm"}];break;
+    case "intervals": p.kind="cardio";p.title="Cardio: intervals + core";p.items=[
       {id:"cardio",name:"Intervals: "+rounds+" × (1 min hard / 2 min easy)",detail:"5 min warm-up and cool-down. Bike or rower is easiest on knees"},
       {id:"core",name:"Core: 3 rounds plank + side plank",detail:"30 s each"}];break;
-    case 6: p.kind="cardio";p.title="Long walk, hike or ride";p.items=[{id:"cardio",name:"45–60 min easy",detail:"Umstead or the American Tobacco Trail work well"}];break;
-    case 0: p.kind="recovery";p.title=isTest?"Recovery + push-up test":"Recovery";p.stretchN=8;p.items=[{id:"walk",name:"Easy 15-min walk",detail:"Then the full stretch routine with 60 s holds"}];break;
+    case "long": p.kind="cardio";p.title="Long walk, hike or ride";p.items=[{id:"cardio",name:"45–60 min easy",detail:"Umstead or the American Tobacco Trail work well"}];break;
+    case "recovery": p.kind="recovery";p.title="Recovery";p.stretchN=8;p.pushOK=false;p.items=[{id:"walk",name:"Easy 15-min walk",detail:"Then the full stretch routine with 60 s holds"}];break;
   }
+  if(isTest){p.pushOK=true; p.title+=" + push-up test";}
   return p;
 }
+function nextStrength(k){for(let i=1;i<4;i++){const dt=addDays(parse(k),i);const sl=slot(dt);if(sl.strength)return {k:key(dt),s:sl.s}}return null}
 function pushTarget(p){
   if(!settings.M) return null;
   const t=PUSH[Math.max(1,p.wk)]; return {sets:t[0],reps:Math.max(1,Math.round(settings.M*t[1])),rest:t[2],gtg:Math.max(1,Math.round(settings.M*.45))};
@@ -249,6 +256,7 @@ function render(){
       <span class="pill ${p.wk===4||p.wk===7?"warn":""}">${FOCUS[p.wk]}</span>
       <span class="pill">${left>0?left+" days to Jan 15":left===0?"Test day":"Finished"}</span>
       ${p.isTest?'<span class="pill good">Push-up test today</span>':""}
+      ${p.kind!=="strength"&&p.kind!=="done"&&nextStrength(k)?`<span class="pill">Next strength: ${SESS[nextStrength(k).s].title.split(":")[0]}, ${parse(nextStrength(k).k).toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric"})}</span>`:""}
     </div>
   </header>
 
@@ -288,7 +296,7 @@ function render(){
       <p class="num"><b>Target today: ${t.sets} sets × ${t.reps} reps</b> (${pushNeed} total)${t.rest?`, ${t.rest} s rest in a session.`:"."}
       ${p.wk===6&&p.kind==="strength"?" Add 1 max set at the end.":""}
       Or spread them through the day: sets of about ${t.gtg}, at least an hour apart, always 3+ reps short of failure.
-      ${p.hardSet?` <b>Friday hard set:</b> one set to about ${Math.max(1,settings.M-2)} reps with strict form.`:""}</p>
+      ${p.hardSet?` <b>Strength C hard set:</b> one set to about ${Math.max(1,settings.M-2)} reps with strict form.`:""}</p>
       ${settings.M<8?'<div class="alert info">Your max is under 8, so do these as incline push-ups with your hands on the bench. Test on the floor.</div>':""}
       <div class="row">
         <button class="primary" data-act="addSet" data-n="${t.gtg}">+ Set of ${t.gtg}</button>
